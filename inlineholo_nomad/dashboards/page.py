@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import urllib.parse
 
 import ipywidgets as W
@@ -368,6 +369,70 @@ def md_table(md):
     return "".join(out)
 
 
+
+STALE_HOURS = float(os.environ.get("DASHBOARD_SESSION_MAX_AGE_H", "24"))
+
+
+def _work_base():
+    """Folder for the session folders: DASHBOARD_WORK_DIR, else NOMAD's tmp folder (.volumes/fs/tmp, on the data
+    disk) -- not /tmp of the container, which lies on the (small) system disk with the Docker images --, else
+    the system's temporary folder."""
+    cands = [os.environ.get("DASHBOARD_WORK_DIR")]
+    try:
+        from nomad.config import config
+        cands.append(os.path.join(config.fs.tmp, "dashboards"))
+    except Exception:  # noqa: BLE001, S110
+        pass
+    for c in [x for x in cands if x]:
+        try:
+            os.makedirs(c, exist_ok=True)
+            if os.access(c, os.W_OK):
+                return os.path.abspath(c)
+        except OSError:
+            continue
+    return tempfile.gettempdir()
+
+
+def _newest(path):
+    t = os.path.getmtime(path)
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                t = max(t, os.path.getmtime(os.path.join(root, f)))
+            except OSError:
+                pass
+    return t
+
+
+def remove_stale_sessions(base, prefix, max_age_h=None):
+    """Remove session folders left behind (browser closed without ending the session, server restarted) that
+    were not used for ``max_age_h`` hours.  Returns the removed paths."""
+    max_age = 3600 * (STALE_HOURS if max_age_h is None else max_age_h)
+    out = []
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return out
+    now = time.time()
+    for n in names:
+        p = os.path.join(base, n)
+        if n.startswith(prefix) and os.path.isdir(p):
+            try:
+                if now - _newest(p) > max_age:
+                    shutil.rmtree(p, ignore_errors=True)
+                    out.append(p)
+            except OSError:
+                pass
+    return out
+
+
+def session_dir(prefix):
+    """New folder for the files of one dashboard session (removed when the session ends; stale ones of earlier
+    sessions are removed here)."""
+    base = _work_base()
+    remove_stale_sessions(base, prefix)
+    return tempfile.mkdtemp(prefix=prefix, dir=base)
+
 def make_app(cookies=None, headers=None, root_path=None, work_dir=None):
     """App + NOMAD session for one browser session (also used by the tests)."""
     app = App(data_dir=os.environ.get("INLINEHOLO_DATA") or None, server_mode=True, work_dir=work_dir)
@@ -390,7 +455,7 @@ def Page():
     from solara.server import settings
 
     def build():
-        wd = tempfile.mkdtemp(prefix="inlineholo_session_")
+        wd = session_dir("inlineholo_session_")
         app, sess = make_app(cookies, headers, settings.main.root_path, work_dir=wd)
         threading.Thread(target=sess.connect, daemon=True).start()
         return app, sess, wd
