@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Christoph T. Koch
 """inlineholo - focal-series inline electron holography: forward models, reconstruction
 algorithms, Fourier-ring-correlation benchmarking, Thon-ring fitting and NXem I/O."""
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .params import ImagingParameters  # noqa: E402
 from .optics import wavelength_nm, interaction_constant, FourierGrid  # noqa: E402

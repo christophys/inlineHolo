@@ -22,6 +22,8 @@ import urllib.parse
 import ipywidgets as W
 import solara
 
+from emingest.datasource import api_candidates as _api_candidates
+from emingest.datasource import nomad_token, public_api_url  # noqa: F401  (nomad_token: used by the tests)
 from inlineholo.app import App
 from inlineholo.nomad import NomadClient, NomadError
 
@@ -32,50 +34,18 @@ ACTION_METHODS = ["frwr", "gpfrwr", "frwr_gf", "frwr_gd", "gpfrwr_lsq", "mal", "
                   "tie_full", "tie_poly", "tie_fp", "mftie", "gftie", "pam", "schiske"]
 
 
-def nomad_token(cookies):
-    """Access token of the NOMAD GUI from its ``Authorization`` cookie ('Bearer <token>', URL-encoded)."""
-    raw = (cookies or {}).get("Authorization") or ""
-    if isinstance(raw, (list, tuple)):
-        raw = raw[0] if raw else ""
-    tok = urllib.parse.unquote(str(raw)).strip()
-    return tok[7:].strip() if tok.lower().startswith("bearer ") else tok
-
-
-def _h(headers, key):
-    v = (headers or {}).get(key) or (headers or {}).get(key.lower())
-    return (v[0] if isinstance(v, (list, tuple)) and v else v) or ""
-
-
 def api_candidates(headers, root_path):
-    """API URLs of this NOMAD to try: INLINEHOLO_NOMAD_API, the URL the browser used, the server config."""
-    out = []
-    env = os.environ.get("INLINEHOLO_NOMAD_API")
-    if env:
-        out.append(env.rstrip("/"))
-    base = (root_path or "").split("/dashboards/")[0].rstrip("/")
-    host = _h(headers, "x-forwarded-host") or _h(headers, "host")
-    proto = _h(headers, "x-forwarded-proto") or "http"
-    if host:
-        out.append(f"{proto.split(',')[0].strip()}://{host.split(',')[0].strip()}{base}/api/v1")
-    try:
-        from nomad.config import config
-        out.append(config.api_url(ssl=False, api_host="localhost").rstrip("/") + "/v1")
-        out.append(config.api_url().rstrip("/") + "/v1")
-    except Exception:  # noqa: BLE001
-        pass
-    seen, res = set(), []
-    for u in out:
-        if u not in seen:
-            seen.add(u)
-            res.append(u)
-    return res
+    """API URLs of this NOMAD to try (``INLINEHOLO_NOMAD_API``, the app inside the server, the URL the browser
+    used, the configuration): see :func:`emingest.datasource.api_candidates`."""
+    return _api_candidates(headers, root_path, env_prefix="INLINEHOLO")
 
 
 class NomadSession:
     """Connects an :class:`App` to the NOMAD it is served from."""
 
-    def __init__(self, app: App, token: str, candidates):
+    def __init__(self, app: App, token: str, candidates, public_url=None):
         self.app, self.token, self.candidates = app, token, list(candidates)
+        self.public_url = public_url
         self.url = None
         self.user = None
         self.instances = []
@@ -84,42 +54,28 @@ class NomadSession:
 
     # ------------------------------------------------------------------ connection
     def connect(self):
+        """Tab 1 (data source panel): "this NOMAD" with the login of the NOMAD GUI."""
+        ds = self.app.source
+        ok = ds.use_this_nomad(self.token, self.candidates, self.public_url)
         if not self.token:
             self.w_banner.value = ("<small>Not signed in to NOMAD (open the dashboard from the NOMAD GUI after "
-                                   "logging in), or use an API token in tab 1.</small>")
+                                   "logging in), or enter an API token in tab 1.</small>")
             return False
-        err = ""
-        for url in self.candidates:
-            try:
-                me = NomadClient(url, self.token, timeout=10)._req("GET", "/users/me")
-            except NomadError as e:
-                err = str(e)
-                continue
-            self.url, self.user = url, me
-            break
-        if self.url is None:
-            self.w_banner.value = f"<small style='color:#b26a00'>NOMAD API not reachable from the app: {err}</small>"
+        if not ok:
+            self.w_banner.value = f"<small style='color:#b26a00'>NOMAD API not reachable from the app: " \
+                                  f"{ds.w_conn.value}</small>"
             return False
-        a = self.app
-        a.w_nm_url.value = "custom"
-        a.w_nm_custom.value = self.url
-        a.w_nm_token.value = self.token
+        self.url, self.user = ds.url, ds.me
         self.w_banner.value = ""          # signed in: nothing to show above the title
-        try:
-            a.project.connect(self.url, self.token)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            a._nm_list_uploads()
-        except Exception:  # noqa: BLE001
-            pass
         return True
 
     def client(self):
-        if self.url is None:
-            raise NomadError("not connected to NOMAD")
-        tok = self.app.w_nm_token.value.strip() or self.token
-        return NomadClient(self.url, tok)
+        """Client for the NOMAD chosen in tab 1 (with the token entered there, else the login of the GUI)."""
+        ds = self.app.source
+        if not ds.connected:
+            raise NomadError("not connected to NOMAD (tab 1)")
+        self.url = ds.url
+        return NomadClient(ds.url, ds.token)
 
     # ------------------------------------------------------------------ action
     def _build_action_panel(self):
@@ -208,12 +164,8 @@ class NomadSession:
 
     def _take(self):
         a = self.app
-        sel = a.w_nm_list.value
-        base = a.w_nm_path.value.strip("/")
-        if sel and sel[0] == "file":
-            self.w_ac_path.value = sel[1]
-        else:
-            self.w_ac_path.value = base
+        sel = [v for v in a.source.tree.w_list.value if v]
+        self.w_ac_path.value = sel[0] if sel else a.source.folder
         ctx = getattr(a, "nomad_ctx", None)
         if not self.w_ac_path.value and ctx:
             self.w_ac_path.value = (ctx.get("files") or [ctx.get("path", "")])[0]
@@ -436,7 +388,8 @@ def session_dir(prefix):
 def make_app(cookies=None, headers=None, root_path=None, work_dir=None):
     """App + NOMAD session for one browser session (also used by the tests)."""
     app = App(data_dir=os.environ.get("INLINEHOLO_DATA") or None, server_mode=True, work_dir=work_dir)
-    sess = NomadSession(app, nomad_token(cookies), api_candidates(headers, root_path))
+    sess = NomadSession(app, nomad_token(cookies), api_candidates(headers, root_path),
+                        public_api_url(headers, root_path))
     tab5 = app.tabs.children[4]
     tab5.children = tuple(tab5.children) + (sess.panel,)
     app.ui = W.VBox([sess.w_banner, *app.ui.children])

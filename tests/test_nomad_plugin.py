@@ -127,23 +127,23 @@ def test_dashboard_page_session(mock, tmp_path, monkeypatch):
                     work_dir=str(tmp_path / "w"))
     assert s.connect() and s.w_banner.value == ""          # signed in: no line above the title
     assert a.w_nm_url.value == "custom" and a.w_nm_custom.value == mock.url and a.w_nm_upload.value == "U1"
-    # NOMAD project for uploaded files: new project (limit not reached) or an existing one
-    from inlineholo.nomad_project import NEW
-    assert a.project.box.layout.display == "flex" and a.project.w_sel.value == NEW
-    assert [v for _l, v in a.project.w_sel.options][1] == "U1"
+    # tab 1: this NOMAD; files from the computer go into a new project (limit not reached) or an existing one
+    from emingest.datasource import NEW, THIS
+    assert a.source.w_inst.value == THIS and [v for _l, v in a.source.w_proj.options][:2] == [NEW, "U1"]
     f = tmp_path / "series.tif"
     f.write_bytes(b"II*\x00 not really a tiff")
-    a.project.w_name.value = "my focal series"
-    r = a._store_in_project([str(f)], a.w_upload_progress)
-    assert r, getattr(a, "_project_error", "no error")
-    uid = r["upload_id"]
+    a.source.w_proj.value = NEW
+    a.source.w_proj_name.value = "my focal series"
+    stored = a.source.add_files([str(f)])
+    assert stored, a.source.w_progress.value + a.source.w_store_note.value
+    uid = stored[str(f)]["upload_id"]
     assert uid != "U1" and mock.names[uid] == "my focal series" and "focal_series/series.tif" in mock.uploads[uid]
-    assert a.w_nm_upload.value == uid and a.w_nm_auto.value and a.project.w_sel.value == uid
-    assert "stored in NOMAD project" in a._stored_html(r)
-    a.project.limit = a.project.n_open                    # limit of open projects reached: no new project
-    a.project.refresh()
-    assert NEW not in [v for _l, v in a.project.w_sel.options] and "maximum is reached" in a.project.w_info.value
-    a.project.w_sel.value = "U1"
+    assert a.w_nm_upload.value == uid and a.source.w_proj.value == uid
+    assert "could not be read" in a.w_load_status.value
+    a.source.limit = a.source.n_open                              # limit of open projects reached: no new project
+    a.source.refresh()
+    assert "no new project" in dict((v, l) for l, v in a.source.w_proj.options)[NEW]
+    a.source.w_proj.value = "U1"
     assert a.w_nm_upload.value == "U1"
     # server mode: no access to the server's files
     a._load_path("/etc/hostname")

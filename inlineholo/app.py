@@ -18,6 +18,8 @@ import html
 import io
 import json
 import os
+import posixpath
+import shutil
 import threading
 import time
 
@@ -56,7 +58,7 @@ def _md_to_html(md):
         out.append("</ol>")
     return "<div style='font-size:12px;line-height:1.4'>" + "".join(out) + "</div>"
 from .app_dih import DIHTabMixin
-from .app_nomad import NomadMixin
+from .app_nomad import _IMG_IDX, NomadMixin
 from .control import StopRequested
 from .frc import binomial_split, frc, half_bit_threshold, align_global_phase
 from .io_formats import load_series, load_many
@@ -119,16 +121,6 @@ class App(DIHTabMixin, NomadMixin):
     # ------------------------------------------------------------------ UI build
     def _build(self):
         # ---------- load tab
-        self.w_upload_progress = W.HTML()
-        self.w_upload = None
-        if self.streaming_upload:
-            from .nomad_project import upload_button
-            self.w_upload = upload_button(accept=",".join(self._EXT), label="Upload focal series file(s)")
-            if self.w_upload is None:                # ipyvuetify not available (plain Jupyter / Voila)
-                self.streaming_upload = False
-        if self.w_upload is None:
-            self.w_upload = W.FileUpload(accept=",".join(self._EXT), multiple=True, description="Upload file(s)",
-                                         layout=W.Layout(width="220px"))
         self.w_md_box = self._build_metadata_form()      # NXem metadata (shown in tabs 1 and 6)
         self.w_demo = W.Dropdown(options=self._data_files(), description="or file in data folder",
                                  style={"description_width": "150px"}, layout=W.Layout(width="520px"))
@@ -180,31 +172,34 @@ class App(DIHTabMixin, NomadMixin):
         self.w_apply_prep = W.Button(description="apply binning/crop", icon="crop")
         self.w_load_status = W.HTML()
         self.w_meta = W.Output(layout=W.Layout(max_height="300px", overflow="auto"))
-        if self.streaming_upload:
-            self.w_upload.observe(self._on_stream_files, names="file_info")
-        else:
-            self.w_upload.observe(self._on_upload, names="value")
         self.w_demo.observe(self._on_demo, names="value")
         self.w_apply_prep.on_click(lambda _: self._prepare())
         self._build_nomad()
-        from .nomad_project import ProjectPicker
-        self.project = ProjectPicker(folder="focal_series", on_change=self._project_changed)
+        # the data source panel shared by the NOMAD dashboards (emingest.datasource): NOMAD (instance, token,
+        # project, file tree) at the top, files of the user's computer below
+        from emingest.datasource import DataSource
+        local_extra = [] if self.server_mode else [W.HBox([self.w_path, self.w_path_load]), self.w_browser]
+        if len(self.w_demo.options) > 1 or not self.server_mode:
+            local_extra.append(self.w_demo)
+        self.source = DataSource(
+            what="a focal series", accept=self._EXT, server_mode=self.server_mode, work_dir=self.work_dir,
+            default_folder="focal_series", open_label="load the selected files", on_nomad=self._ds_nomad,
+            on_local=self._ds_local, local_extra=local_extra or None,
+            open_tooltip="load the selected files as one focal series (an indexed .img frame such as image_3.img "
+                         "loads the whole image_*.img series; several single images or a folder: ordered by the "
+                         "defocus in their names, e.g. F-1000nm.dm3, or by their numbers)",
+            help_html="<p style='margin:2px 0'><b>inlineHolo</b>: one file (NXem, TIFF/DM/EMD/MRC stack) or several "
+                      "single images (one per defocus) form the focal series. The results of tabs 1, 4b and 6 can "
+                      "be pushed into a subfolder of the same project (results folder, below).</p>")
+        self.source.on_connect.append(self._ds_connected)
+        self.source.on_project.append(self._project_changed)
         intro = ("<b>1. Load a focal series</b> — NXem/NeXus, TIFF stack or several single images (one per "
-                 "defocus), DM3/DM4, FRWR3/QSTEM .img frames, EMD, MRC, NPY — ")
-        intro += ("from your computer (choose the file(s) below; they are transferred in chunks with progress) or "
-                  "from a NOMAD upload." if self.streaming_upload else
-                  "from this computer, the data folder, or a NOMAD upload. Large files (e.g. 140 MB DM3 stacks) are "
-                  "best loaded by path or from the data folder; browser uploads are limited by the web server's "
-                  "message size.")
-        tab_load = W.VBox([W.HTML(intro),
-                           (W.VBox([self.project.box,
-                                    W.HBox([W.HTML("<b>From your computer:</b>", layout=W.Layout(width="150px")),
-                                            W.Box([self.w_upload], layout=W.Layout(width="400px"))]),
-                                    self.w_upload_progress]) if self.streaming_upload else
-                            W.HBox([self.w_upload, self.w_upload_progress])),
-                           *([self.w_demo] if len(self.w_demo.options) > 1 or not self.server_mode else []),
-                           *([] if self.server_mode else [W.HBox([self.w_path, self.w_path_load]), self.w_browser]),
-                           self.nomad_import_box(),
+                 "defocus), DM3/DM4, FRWR3/QSTEM .img frames, EMD, MRC, NPY — from a NOMAD project or from your "
+                 "computer.")
+        tab_load = W.VBox([W.HTML(intro), self.source.box,
+                           W.HBox([W.HTML("<b>Results</b>", layout=W.Layout(width="150px", min_width="150px")),
+                                   self.w_nm_results, self.w_nm_auto]),
+                           self.w_nm_status1,
                            W.HBox([self.w_bin, self.w_crop, self.w_apply_prep]),
                            self.w_load_status, self.w_conv_box,
                            W.Accordion(children=[self.w_meta], titles=("extracted metadata",))])
@@ -737,108 +732,73 @@ class App(DIHTabMixin, NomadMixin):
         except Exception as e:  # noqa: BLE001
             self._status(self.w_load_status, f"could not read file: {e!r}", ok=False)
 
-    def _on_stream_files(self, change):
-        """Files chosen in the streaming upload (FileInput): copy them chunk by chunk into the session folder,
-        with progress (file name, %, MB), then load them as a focal series."""
-        info = change["new"] or []
-        if not info:
-            return
-        threading.Thread(target=self._stream_job, args=(list(info),), daemon=True).start()
+    # ------------------------------------------------------------------ data source panel (tab 1)
+    def _ds_connected(self, ds):
+        """The panel is connected: the NOMAD settings used by the export (tab 6) and the NOMAD worker."""
+        self.w_nm_url.value = "custom"
+        self.w_nm_custom.value = ds.url
+        self.w_nm_token.value = ds.token
 
     def _project_changed(self, upload_id):
-        """The chosen NOMAD project is also where the results go (tabs 5 and 6)."""
-        if upload_id:
-            self.w_nm_upload.value = upload_id
+        """The chosen NOMAD project is also where the results go (tabs 1, 5 and 6)."""
+        self.w_nm_upload.value = upload_id or ""
+
+    def _load_files(self, paths, name=None):
+        """One file, or several single images (one per defocus) as one focal series."""
+        if len(paths) == 1:
+            self.load(paths[0])
+            return
+        d = os.path.join(self.work_dir, "series", time.strftime("%Y%m%d_%H%M%S"))
+        os.makedirs(d, exist_ok=True)
+        for p in paths:                               # only the chosen files, in a folder of their own
+            dst = os.path.join(d, os.path.basename(p))
+            try:
+                os.symlink(os.path.abspath(p), dst)
+            except OSError:
+                shutil.copyfile(p, dst)
+        self._load_folder(d)
+
+    def _ds_local(self, paths, stored):
+        """Files transferred from the user's computer (perhaps also stored in the NOMAD project)."""
+        names = ", ".join(os.path.basename(p) for p in paths)
+        try:
+            self._load_files(paths)
+            self.upload_files = paths
+        except Exception as e:  # noqa: BLE001
+            self._status(self.w_load_status, f"{names} could not be read: {e!r}", ok=False)
+            return
+        if stored:
+            st = stored[os.path.abspath(paths[0])]
+            self.nomad_ctx = {"url": st["url"], "upload_id": st["upload_id"],
+                              "path": posixpath.dirname(st["path"]), "files": [v["path"] for v in stored.values()]}
             self.w_nm_auto.value = True
 
-    def _store_in_project(self, paths, w):
-        """Put the uploaded files into the chosen NOMAD project (new one created if chosen); results then go there
-        too.  Returns the result of ProjectPicker.store or None."""
-        if not self.project.connected or not paths:
-            return None
-        t0 = time.time()
-
-        def prog(sent, size):
-            w.value = (f"<span style='color:#1565c0'>storing in the NOMAD project: {100 * sent / max(size, 1):.0f} % "
-                       f"({sent / 1e6:.1f} of {size / 1e6:.1f} MB, {sent / max(time.time() - t0, 1e-3) / 1e6:.1f} "
-                       f"MB/s)</span>")
-        try:
-            r = self.project.store(paths, progress=prog, tmp_dir=self.work_dir,
-                                   default_name=os.path.splitext(os.path.basename(paths[0]))[0])
-        except Exception as e:  # noqa: BLE001
-            self._project_error = str(e)
-            return None
-        self._project_error = ""
-        if r:
-            self._project_changed(r["upload_id"])
-        return r
-
-    def _stored_html(self, r):
-        err = getattr(self, "_project_error", "")
-        if err:
-            return f"<br><span style='color:crimson'>not stored in NOMAD: {html.escape(err)}</span>"
-        if not r:
-            return ""
-        return (f"<br><span style='color:green'>stored in NOMAD project <a href='{r['gui_url']}' target='_blank' "
-                f"rel='noopener'>{html.escape(r['upload_id'])}</a>/{html.escape(r['folder'])}; the results go "
-                f"there too</span>")
-
-    def _stream_job(self, info, chunk=4 << 20):
-        files = self.w_upload.get_files(timeout=120)
-        total = sum(int(f["size"]) for f in info) or 1
-        done = 0
-        t0 = time.time()
-        d = os.path.join(self.work_dir, "uploads")
-        os.makedirs(d, exist_ok=True)
-        paths = []
-        try:
-            for k, f in enumerate(files):
-                name = os.path.basename(f["name"]) or f"upload_{k}"
-                size = int(f["size"])
-                dst = os.path.join(d, name)
-                got = 0
-                with open(dst, "wb") as fo:
-                    while got < size:
-                        b = f["file_obj"].read(min(chunk, size - got))
-                        if not b:
-                            break
-                        fo.write(b)
-                        got += len(b)
-                        done += len(b)
-                        rate = done / max(time.time() - t0, 1e-3) / 1e6
-                        self.w_upload_progress.value = (
-                            f"<span style='color:#1565c0'>⬆ uploading <b>{html.escape(name)}</b>"
-                            f"{f' ({k + 1} of {len(files)})' if len(files) > 1 else ''}: "
-                            f"{100 * got / max(size, 1):.0f} % ({got / 1e6:.1f} of {size / 1e6:.1f} MB, "
-                            f"{rate:.1f} MB/s)</span>"
-                            f"<progress value='{done}' max='{total}' style='width:300px;margin-left:8px'></progress>")
-                if got != size:
-                    raise IOError(f"transfer of {name} incomplete ({got} of {size} bytes)")
-                paths.append(dst)
-        except Exception as e:  # noqa: BLE001
-            self.w_upload_progress.value = f"<span style='color:crimson'>upload failed: {html.escape(repr(e))}</span>"
-            return
-        names = ", ".join(os.path.basename(p) for p in paths)
-        self.w_upload_progress.value = (f"<span style='color:green'>✔ uploaded {html.escape(names)} "
-                                        f"({total / 1e6:.1f} MB in {time.time() - t0:.0f} s) — loading ...</span>")
-        stored = self._store_in_project(paths, self.w_upload_progress)
-        try:
-            if len(paths) == 1:
-                self.load(paths[0])
-                self.upload_files = paths
-            else:
-                items = [(open(p, "rb").read(), os.path.basename(p)) for p in paths]
-                stack, md = load_many(items)
-                self._set_data(stack, md, None, names, source_path=paths[0])
-                self.upload_files = paths
-            if stored is not None:
-                self.nomad_ctx = {"url": stored["url"], "upload_id": stored["upload_id"], "path": stored["folder"],
-                                  "files": stored["paths"]}
-            self.w_upload_progress.value = (f"<span style='color:green'>✔ uploaded and loaded {html.escape(names)} "
-                                            f"({total / 1e6:.1f} MB)</span>" + self._stored_html(stored))
-        except Exception as e:  # noqa: BLE001
-            self.w_upload_progress.value = (f"<span style='color:crimson'>uploaded {html.escape(names)}, but it "
-                                            f"could not be read: {html.escape(repr(e))}</span>")
+    def _ds_nomad(self, sel):
+        """Files of the NOMAD project chosen in the tree: downloaded (or read where they are) and loaded."""
+        paths = [p for p in sel.paths if p.lower().endswith(self._EXT)]
+        if not paths:
+            self.source.w_nomad_msg.value = ("<small style='color:crimson'>no focal-series files among the selected "
+                                         "ones</small>")
+            return False
+        if len(paths) == 1 and (m := _IMG_IDX.match(posixpath.basename(paths[0]))):
+            d = posixpath.dirname(paths[0])           # indexed .img frame: the whole series
+            paths = sorted(p for p, (f, _s) in self.source.tree.entries.items()
+                           if f and posixpath.dirname(p) == d and (mm := _IMG_IDX.match(posixpath.basename(p)))
+                           and mm.group(1) == m.group(1))
+            sel.paths = paths
+            local = self.source.fetch(sel)
+            self.load(local[0])                       # reads all frames of the series
+        else:
+            sel.paths = paths
+            local = self.source.fetch(sel)
+            self._load_files(local)
+        self.nomad_ctx = {"url": sel.client.url, "upload_id": sel.upload_id,
+                          "path": posixpath.dirname(paths[0]), "files": paths}
+        self.w_nm_auto.value = True
+        self.source.w_nomad_msg.value = (f"<small style='color:green'>loaded {len(paths)} file(s) of the project"
+                                     + (f"; results will be pushed to {html.escape(self.w_nm_results.value)}"
+                                        if self.w_nm_auto.value else "") + "</small>")
+        return True
 
     def _on_demo(self, change):
         if change["new"]:

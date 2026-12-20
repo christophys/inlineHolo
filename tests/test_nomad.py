@@ -57,6 +57,12 @@ class MockNomad:
                     n = int(self.headers.get("Content-Length", 0) or 0)
                     code, obj = mock.extra[key](q, self.rfile.read(n) if n else b"")
                     return self._send(code, obj)
+                if parts == ["users", "me"] and method == "GET":
+                    return self._send(200, {"user_id": "u0", "name": "Test User"})
+                if len(parts) == 2 and parts[0] == "uploads" and method == "GET":
+                    return self._send(200, {"upload_id": parts[1], "data": {
+                        "upload_id": parts[1], "process_running": False, "process_status": "SUCCESS",
+                        "errors": [], "upload_name": mock.names.get(parts[1], "")}})
                 if parts == ["uploads"] and method == "GET":
                     return self._send(200, {"data": [{"upload_id": k, "upload_name": mock.names.get(k, ""),
                                                       "published": k in mock.published} for k in mock.uploads]})
@@ -175,19 +181,13 @@ def test_app_import_from_nomad_and_push_back(mock, tmp_path, monkeypatch):
     mock.uploads["U1"]["raw/stack1/notes.txt"] = b"not an image"
     monkeypatch.chdir(tmp_path)
     a = App()
-    a.w_nm_url.value = "custom"
-    a.w_nm_custom.value = mock.url
-    a.w_nm_token.value = TOKEN
-    a._nm_list_uploads()
-    assert a.w_nm_upload.value == "U1"
-    a._nm_browse()
-    a.w_nm_list.value = [o[1] for o in a.w_nm_list.options if o[0].endswith("raw")][0]     # folder -> enter it
-    a.w_nm_list.value = [o[1] for o in a.w_nm_list.options if "stack1" in o[0]][0]
-    assert a.w_nm_path.value == "raw/stack1" and not any("notes" in o[0] for o in a.w_nm_list.options)
-    a.w_nm_list.value = [o[1] for o in a.w_nm_list.options if "image_2.img" in o[0]][0]
-    a.w_nm_auto.value = True
+    assert a.source.connect(url=mock.url, token=TOKEN)            # tab 1: NOMAD, token, project (newest)
+    assert a.w_nm_upload.value == "U1" and a.w_nm_custom.value == mock.url and a.w_nm_token.value == TOKEN
+    assert "raw/stack1/image_2.img" in a.source.tree.entries
+    a.source.tree.w_list.value = ("raw/stack1/image_2.img",)          # an indexed frame: the whole series
     a._nm_block = True
-    a._nm_import(block=True)
+    a.source.tree.add_selected()
+    assert a.w_nm_auto.value
     assert a.stack is not None and a.stack.shape == (4, 64, 64)                       # the whole .img series
     assert np.allclose(a.params().defoci_nm, p.defoci_nm) and a.nomad_ctx["upload_id"] == "U1"
     # saving in tab 6 pushes the file back into the same upload (results subfolder)

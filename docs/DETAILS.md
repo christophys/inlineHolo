@@ -224,14 +224,18 @@ series (472 s) the estimate is within 5 % from the 9-image stage on (after 90 s)
 
 ## NOMAD: import and push results back
 
-Tab 1, *import from NOMAD*: NOMAD production, the test server or an Oasis (API URL), an **API token** (NOMAD user
-menu → API tokens / app token, with permission to read and write uploads; kept only in memory for the session) and
-the **upload ID** of the NOMAD project ("my uploads" lists your uploads). Browse the raw files of the upload,
-then *download and load selected* (an indexed .img frame loads its whole series) or *download folder as series*
-(single frames named by defocus). The files are cached in `nomad_downloads/<upload ID>/`. With *push results
-automatically back*, every file written afterwards (DM3 → NXem conversion in tab 1, tab 4b, tab 6) is uploaded to
-the same upload, into the given **subfolder**. Tab 6, *Upload the generated files to NOMAD*, sends all files written
-in this session, to the import's upload (filled in) or, without an upload ID, to a new upload. Published uploads
+Tab 1 starts with the data source panel shared by all NOMAD dashboards (`emingest.datasource`). **From NOMAD**:
+by default the NOMAD the dashboard runs in (your login is used); any other NOMAD (central, test, an Oasis or an
+address) with an **API token** (NOMAD user menu → API tokens / app token, with permission to read and write
+uploads; kept only in memory for the session), which is then also used for uploading the results. Choose the
+**project** (one of yours, a new one, or another one by its upload ID), select files or a folder in its file tree
+and press *load the selected files*: one file, an indexed .img frame (loads its whole series) or several single
+images (one per defocus, ordered by the defocus in their names). Downloaded files are cached in
+`nomad_downloads/<upload ID>/`. **From your computer**: drop files on the drop zone (any size); with *also store
+them in the NOMAD project* they also go into the folder shown (typed, or a folder clicked in the tree). With *push
+results automatically* (row *Results*), every file written afterwards (DM3 → NXem conversion in tab 1, tab 4b,
+tab 6) is uploaded into the given **subfolder** of the project. Tab 6, *Upload the generated files to NOMAD*, sends all files written
+in this session into that subfolder of the project of tab 1 (a new project is created if *new project* is chosen). Published uploads
 cannot be changed (NOMAD answers 403). The same conventions as the NOMAD upload of the TEM Alignment Twin; the API
 calls (`/uploads`, `/uploads/{id}/rawdir/{path}`, `/uploads/{id}/raw/{path}` GET/PUT, `POST /uploads`) are tested
 against a local mock of the NOMAD API (`tests/test_nomad.py`).
