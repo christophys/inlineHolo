@@ -10,6 +10,7 @@ wanted.
 from __future__ import annotations
 
 import os
+import time
 import re
 import threading
 
@@ -56,14 +57,39 @@ class NomadMixin:
         self.w_nm_status6 = W.HTML()
 
     def nomad_export_box(self):
-        return W.VBox([W.HTML("<hr><b>Upload the generated files to NOMAD</b>: sends every file written in this "
-                              "session (NXem files of tabs 1, 4b and 6) into the <b>results folder</b> of the NOMAD "
-                              "project chosen in tab 1 (a new project is created if <i>new project</i> is chosen "
-                              "there)."),
-                       self.source.summary(),
-                       W.HBox([W.HTML("results folder", layout=W.Layout(width="110px")), self.w_nm_results,
-                               self.w_nm_newname]),
-                       self.w_nm_files, W.HBox([self.w_nm_push]), self.w_nm_status6])
+        return W.VBox([W.HTML("<hr><b>Results to NOMAD</b>: every file written in this session (NXem files of tabs "
+                              "1, 4b and 6, ELN, workflow, README.md) goes into the <b>folder</b> of the project "
+                              "below — the NOMAD and project of tab 1, or another NOMAD or project."),
+                       self.target.box, self.w_nm_files, W.HBox([self.w_nm_push]), self.w_nm_status6])
+
+    def _readme_file(self, files, folder):
+        """README.md of the results folder (if chosen and the folder has none yet), or None."""
+        t = self.target
+        if not t.w_readme.value or t.readme_exists(folder):
+            return None
+        ctx = getattr(self, "nomad_ctx", None) or {}
+        inputs = [(f"NOMAD {ctx.get('url', '')} upload {ctx.get('upload_id')}: {f}", "focal series")
+                  for f in ctx.get("files") or []] or \
+                 [(os.path.basename(f), "focal series (uploaded from the computer)")
+                  for f in getattr(self, "upload_files", None) or []]
+        par = []
+        for lbl, w in (("method", "w_method"), ("iterations", "w_iter"), ("voltage (kV)", "w_kv"),
+                       ("pixel size (nm)", "w_pix"), ("C3 = Cs (µm)", "w_c3"), ("focal spread (nm)", "w_fs")):
+            if getattr(self, w, None) is not None:
+                par.append((lbl, getattr(self, w).value))
+        desc = {".nxs": "NXem / NeXus file (exit wave, amplitude and phase, parameters)",
+                ".yaml": "NOMAD ELN entry / workflow", ".json": "parameters / workflow", ".png": "figure"}
+        from . import __version__
+        text = t.readme("Focal-series reconstruction of the exit wave (inline holography)",
+                        "made with inlineHolo; the NXem files contain all reconstructions of the session",
+                        files=[(os.path.basename(f), desc.get(os.path.splitext(f)[1].lower(), "result"))
+                               for f in files], inputs=inputs, parameters=par, software=f"inlineHolo {__version__}",
+                        exp="TEM", meas="Holo")
+        path = os.path.join(self.work_dir, "readme", time.strftime("%Y%m%d_%H%M%S"), "README.md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
 
     # ------------------------------------------------------------------ helpers
     def _nm_client(self):
@@ -128,7 +154,16 @@ class NomadMixin:
             for w in ws:
                 self._nm_msg(w, f"uploading {len(files)} file(s) to NOMAD{(' upload ' + uid) if uid else ''} ...")
             try:
-                r = self._nm_client().upload(files, upload_id=uid, folder=folder, upload_name=self.w_nm_newname.value)
+                send = list(files)
+                if manual:
+                    rd = self._readme_file(files, folder)
+                    if rd:
+                        send.append(rd)
+                if getattr(self, "target", None) is not None and self.target.signed_in:
+                    r = self.target.upload(send, folder=folder, upload_name=self.w_nm_newname.value)
+                else:
+                    r = self._nm_client().upload(send, upload_id=uid, folder=folder,
+                                                 upload_name=self.w_nm_newname.value)
             except NomadError as e:
                 for w in ws:
                     self._nm_msg(w, "NOMAD: " + str(e), ok=False)
@@ -136,8 +171,6 @@ class NomadMixin:
             out.update(r)
             if not uid and r.get("upload_id"):
                 self.w_nm_upload.value = r["upload_id"]
-                if getattr(self, "source", None) is not None and self.source.connected:     # the new project in tab 1
-                    self.source.refresh(select=r["upload_id"])
             link = f" · <a href='{r['gui_url']}' target='_blank' rel='noopener'>open in NOMAD</a>" if r.get(
                 "gui_url") else ""
             for w in ws:

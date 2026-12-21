@@ -198,7 +198,9 @@ def test_app_import_from_nomad_and_push_back(mock, tmp_path, monkeypatch):
     assert f"{folder}/result.nxs" in mock.uploads["U1"]
     assert "uploaded to U1" in a.w_nm_status6.value
     # manual upload of all generated files to a new upload
-    a.w_nm_upload.value = ""
-    a.w_nm_newname.value = "copy"
+    a.target.panel.select_project(None, "copy")          # tab 6: a new project for the results
+    assert a.w_nm_upload.value == "" and a.w_nm_newname.value == "copy"
     r = a._nm_push(block=True)
     assert r["upload_id"] == "U2" and a.w_nm_upload.value == "U2" and mock.names["U2"] == "copy"
+    readme = mock.uploads["U2"][f"{folder}/README.md"].decode()            # README of the results folder
+    assert "Focal-series reconstruction" in readme and "| iterations |" in readme

@@ -82,8 +82,8 @@ class NomadSession:
         a = self.app
         lay = W.Layout(width="440px")
         st = {"description_width": "110px"}
-        self.w_ac_upload = W.Text(description="Upload ID", style=st, layout=lay)
-        W.link((a.w_nm_upload, "value"), (self.w_ac_upload, "value"))
+        self.w_ac_upload = W.Text(value=a.source.upload_id or "", description="Upload ID", style=st, layout=lay)
+        a.source.on_project.append(lambda uid: setattr(self.w_ac_upload, "value", uid or ""))   # the data (tab 1)
         self.w_ac_path = W.Text(description="file / folder", placeholder="path in the upload, e.g. raw/series.dm3",
                                 style=st, layout=W.Layout(width="560px"))
         self.w_ac_take = W.Button(description="take selection of tab 1", icon="hand-o-left",
@@ -110,8 +110,8 @@ class NomadSession:
         box = W.VBox([W.HTML("Runs the reconstruction as the NOMAD action <i>Inline holography: reconstruct a focal "
                              "series</i> on a NOMAD worker, directly on a file or folder of a NOMAD upload (no "
                              "download to this app). The NXem result (amplitude, phase, imaging parameters) is "
-                             "added to the upload and processed by NOMAD. The action can also be started from "
-                             "the Actions page of NOMAD."),
+                             "added to the same upload (the project of tab 1) and processed by NOMAD. The action "
+                             "can also be started from the Actions page of NOMAD."),
                       W.HBox([self.w_ac_upload]), W.HBox([self.w_ac_path, self.w_ac_take]),
                       W.HBox([self.w_ac_method, self.w_ac_iter, self.w_ac_align]), self.w_ac_folder,
                       self.w_ac_params, W.HBox([self.w_ac_start, self.w_ac_refresh]), self.w_ac_status])
@@ -387,7 +387,8 @@ def session_dir(prefix):
 
 def make_app(cookies=None, headers=None, root_path=None, work_dir=None):
     """App + NOMAD session for one browser session (also used by the tests)."""
-    app = App(data_dir=os.environ.get("INLINEHOLO_DATA") or None, server_mode=True, work_dir=work_dir)
+    app = App(data_dir=os.environ.get("INLINEHOLO_DATA") or None, server_mode=True, work_dir=work_dir,
+              cookies=cookies)
     sess = NomadSession(app, nomad_token(cookies), api_candidates(headers, root_path),
                         public_api_url(headers, root_path))
     tab5 = app.tabs.children[4]

@@ -27,7 +27,7 @@ and exporting FAIR data in the NeXus/**NXem** format.
   over CPU (alignment) and GPU (reconstruction) workers via NOMAD's Temporal workflow engine
   ([docs/NOMAD_PLUGIN.md](docs/NOMAD_PLUGIN.md)).
 
-Tab 1 starts with the **data source panel** shared by all NOMAD dashboards of the distribution (`emingest.datasource` from [EMingest](https://github.com/christophys/EMingest)): data from a NOMAD project (by default the NOMAD the dashboard runs in; any other NOMAD with an API token, which is also used for uploading results) at the top, and files from your computer below (drag and drop, any size, optionally stored in a folder of the NOMAD project), with collapsible explanations.
+Tab 1 starts with the **data source panel** shared by all NOMAD dashboards of the distribution (`emingest.datasource` from [EMingest](https://github.com/christophys/EMingest)): data from a NOMAD project (by default the NOMAD the dashboard runs in; any other NOMAD with an API token, which is also used for uploading results) at the top, and files from your computer below (drag and drop, any size, optionally stored in a folder of the NOMAD project), with collapsible explanations. The results block (where the results go: the NOMAD and project of tab 1, or another NOMAD or project; folder, base name, file naming convention, README.md, authors) is also shared by the dashboards (`emingest.target`); settings entered there are remembered in the browser (never tokens).
 
 ## Screenshots
 

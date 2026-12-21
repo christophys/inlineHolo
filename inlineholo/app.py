@@ -90,13 +90,14 @@ def _bin(stack, b):
 
 
 class App(DIHTabMixin, NomadMixin):
-    def __init__(self, data_dir=None, server_mode=False, work_dir=None, streaming_upload=None):
+    def __init__(self, data_dir=None, server_mode=False, work_dir=None, streaming_upload=None, cookies=None):
         """data_dir: folder with example data (tab 1).  server_mode: the app is shared by several users on a
         server (NOMAD dashboard): no access to the server's file system except data_dir and work_dir; all
         written files go to work_dir/output (work_dir: a private folder of this session, default: cwd).
         streaming_upload: browser uploads in chunks with progress (ipyvuetify FileInput, used by Solara; no size
         limit) instead of the ipywidgets FileUpload (one message); default: on in server mode."""
         self.data_dir = data_dir
+        self._cookies = cookies   # of the request: settings remembered in the browser (emingest.browserstore)
         self.server_mode = bool(server_mode)
         self.streaming_upload = self.server_mode if streaming_upload is None else bool(streaming_upload)
         self.workflow_log = WorkflowLog()   # processing steps of the session (ELN, workflow, NXem description)
@@ -191,8 +192,18 @@ class App(DIHTabMixin, NomadMixin):
             help_html="<p style='margin:2px 0'><b>inlineHolo</b>: one file (NXem, TIFF/DM/EMD/MRC stack) or several "
                       "single images (one per defocus) form the focal series. The results of tabs 1, 4b and 6 can "
                       "be pushed into a subfolder of the same project (results folder, below).</p>")
-        self.source.on_connect.append(self._ds_connected)
-        self.source.on_project.append(self._project_changed)
+        # where the results go (tab 6): the results block shared by the dashboards (emingest.target); settings
+        # (never tokens) are remembered in the browser
+        from emingest.browserstore import BrowserStore
+        from emingest.target import ResultTarget
+        self.store = BrowserStore(self._cookies)
+        self.target = ResultTarget(self.source, store=self.store, app="inlineholo", what="reconstruction",
+                                   work_dir=self.work_dir, default_folder=self.w_nm_results.value,
+                                   base_name="focal_series_reconstruction",
+                                   codes={"exp": "TEM", "meas": "Holo", "version": "FRWR"})
+        self.w_nm_results = self.target.w_folder            # the results folder (tabs 1 and 6, NOMAD worker)
+        self.target.on_target.append(self._target_changed)
+        self._target_changed(self.target)
         intro = ("<b>1. Load a focal series</b> — NXem/NeXus, TIFF stack or several single images (one per "
                  "defocus), DM3/DM4, FRWR3/QSTEM .img frames, EMD, MRC, NPY — from a NOMAD project or from your "
                  "computer.")
@@ -424,7 +435,11 @@ class App(DIHTabMixin, NomadMixin):
 
         # ---------- export tab
         self.w_fname = W.Text(value="focal_series_reconstruction.nxs", description="file name",
-                              layout=W.Layout(width="480px"))
+                              layout=W.Layout(width="480px"),
+                              tooltip="from the base name / file naming convention of the results block below")
+        t = self.target
+        for w in [t.w_naming, t.w_base, *t.w_nc.values()]:
+            w.observe(lambda _c: setattr(self.w_fname, "value", self.target.file_name(".nxs")), names="value")
         self.w_save = W.Button(description="write NXem", icon="save", button_style="success")
         self.w_save_out = W.HTML()
         self.w_save.on_click(lambda _: self._save())
@@ -733,15 +748,14 @@ class App(DIHTabMixin, NomadMixin):
             self._status(self.w_load_status, f"could not read file: {e!r}", ok=False)
 
     # ------------------------------------------------------------------ data source panel (tab 1)
-    def _ds_connected(self, ds):
-        """The panel is connected: the NOMAD settings used by the export (tab 6) and the NOMAD worker."""
+    def _target_changed(self, t):
+        """The NOMAD and project of the results (tab 6: the ones of tab 1, or others): the settings used by the
+        export and the automatic push."""
         self.w_nm_url.value = "custom"
-        self.w_nm_custom.value = ds.url
-        self.w_nm_token.value = ds.token
-
-    def _project_changed(self, upload_id):
-        """The chosen NOMAD project is also where the results go (tabs 1, 5 and 6)."""
-        self.w_nm_upload.value = upload_id or ""
+        self.w_nm_custom.value = t.url or ""
+        self.w_nm_token.value = t.token or ""
+        self.w_nm_upload.value = (t.upload_id or "") if not t.new_project else ""
+        self.w_nm_newname.value = t.panel.w_proj_name.value.strip() or t.base
 
     def _load_files(self, paths, name=None):
         """One file, or several single images (one per defocus) as one focal series."""
