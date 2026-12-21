@@ -1,5 +1,7 @@
 # inlineHolo — inline electron holography
 
+**User manual:** [inlineHolo manual (PDF)](docs/inlineHolo_manual.pdf) · [PowerPoint](docs/inlineHolo_manual.pptx) — step by step with screenshots, including local installation and NOMAD API tokens.
+
 Reconstruction of the electron exit wave (amplitude and phase) from a **focal series** of TEM images,
 with a browser-based app that guides through the whole workflow: loading data, fitting the imaging
 parameters, aligning the series, reconstructing, analysing strain by dark-field inline holography,
@@ -27,7 +29,7 @@ and exporting FAIR data in the NeXus/**NXem** format.
   over CPU (alignment) and GPU (reconstruction) workers via NOMAD's Temporal workflow engine
   ([docs/NOMAD_PLUGIN.md](docs/NOMAD_PLUGIN.md)).
 
-Tab 1 starts with the **data source panel** shared by all NOMAD dashboards of the distribution (`emingest.datasource` from [EMingest](https://github.com/christophys/EMingest)): data from a NOMAD project (by default the NOMAD the dashboard runs in; any other NOMAD with an API token, which is also used for uploading results) at the top, and files from your computer below (drag and drop, any size, optionally stored in a folder of the NOMAD project), with collapsible explanations. The results block (where the results go: the NOMAD and project of tab 1, or another NOMAD or project; folder, base name, file naming convention, README.md, authors) is also shared by the dashboards (`emingest.target`); settings entered there are remembered in the browser (never tokens).
+Tab 1 starts with the **data source panel** shared by all NOMAD dashboards of the distribution (`emingest.datasource` from [EMingest](https://github.com/christophys/EMingest)): data from a NOMAD project (by default the NOMAD the dashboard runs in; any other NOMAD with an API token, which is also used for uploading results) at the top, and files from your computer below (drag and drop, any size, optionally stored in a folder of the NOMAD project), with collapsible explanations. Iterative reconstructions (FRWR and the other iterative methods) can be sent from tab 5 to a GPU of a SLURM cluster or to a Galaxy server with the shared HPC block (`emingest.hpc`; job: `inlineholo/hpc.py`, result back into the NOMAD folder of the results). The results block (where the results go: the NOMAD and project of tab 1, or another NOMAD or project; folder, base name, file naming convention, README.md, authors) is also shared by the dashboards (`emingest.target`); settings entered there are remembered in the browser (never tokens).
 
 ## Screenshots
 

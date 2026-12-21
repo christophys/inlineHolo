@@ -181,3 +181,157 @@ class NomadMixin:
             return out
         threading.Thread(target=job, daemon=True).start()
         return None
+
+    # ------------------------------------------------------------------ cluster / Galaxy (tab 5)
+    def _build_hpc(self):
+        """Tab 5: iterative reconstructions on a SLURM cluster or a Galaxy server -- the HPC block shared by the
+        NOMAD dashboards (emingest.hpc); the job is made by inlineholo.hpc."""
+        from emingest.hpc import HpcPanel
+        from emingest.hpc_ssh import Cluster
+
+        from . import hpc_clean
+
+        class HoloCluster(Cluster):
+            jobs_dir = "~/inlineholo_jobs"
+            clean_module = hpc_clean
+
+        self.w_hpc_name = W.Text(placeholder="from the base name of tab 6 (or holo_<date>)", description="job name",
+                                 style=_S, layout=W.Layout(width="440px"))
+        self.w_hpc_time = W.Text(value="04:00:00", description="time limit", style=_S,
+                                 tooltip="SLURM --time, e.g. 04:00:00 or 1-00:00:00", layout=W.Layout(width="260px"))
+        self.w_hpc_align = W.Checkbox(value=False, indent=False, description="FRWR alignment first (raw series)",
+                                      layout=W.Layout(width="auto"))
+        self.w_hpc_bin = W.Dropdown(options=[1, 2, 4], value=1, description="binning", style=_S,
+                                    layout=W.Layout(width="200px"))
+        self.w_hpc_days = W.BoundedIntText(value=7, min=1, max=60, description="token valid (days)", style=_S,
+                                           layout=W.Layout(width="260px"))
+        self.w_hpc_status = W.HTML()
+        self._hpc_job = None
+        self.hpc = HpcPanel(
+            app="inlineholo", store=self.store, cluster_cls=HoloCluster, server_mode=self.server_mode,
+            work_dir=self.work_dir, log=lambda t: self._status(self.w_hpc_status, t),
+            slurm_defaults={"partition": "gpu", "gres": "gpu:1", "account": "", "modules": "",
+                            "venv": "~/venvs/inlineholo", "email": ""},
+            job_name=self._hpc_name, on_submit=self._hpc_submit, galaxy_inputs=self._hpc_galaxy_inputs,
+            on_galaxy_results=self._hpc_galaxy_results, ssh_host_env="INLINEHOLO_SSH_HOST")
+        b = W.Button(description="prepare the job", icon="cogs", button_style="primary",
+                     layout=W.Layout(width="200px"))
+        b.on_click(lambda _: self._hpc_prepare_safe())
+        box = W.VBox([
+            W.HTML("<small>The iterative reconstruction (method and iterations above, imaging parameters of tab 2) "
+                   "runs on a GPU of a SLURM cluster or on a Galaxy server. The focal series is read from its "
+                   "NOMAD project (load it from NOMAD in tab 1, or tick <i>also store them in the NOMAD project</i> "
+                   "when uploading it); the NXem result goes into the folder of the results (tab 6). Server and "
+                   "SLURM settings are remembered in this browser, never the password.</small>"),
+            self.hpc.settings_box,
+            W.HBox([self.w_hpc_name, self.w_hpc_time]), W.HBox([self.w_hpc_bin, self.w_hpc_align, self.w_hpc_days]),
+            W.HBox([b]), self.w_hpc_status, self.hpc.run_box])
+        acc = W.Accordion(children=[box], titles=("run on a cluster or Galaxy (HPC)",))
+        acc.selected_index = None
+        return acc
+
+    def _hpc_name(self):
+        from .hpc import safe_name
+        n = self.w_hpc_name.value.strip()
+        if not n:
+            t = self.target
+            n = (t.file_name("") if t.w_naming.value else t.base) or "holo_" + time.strftime("%Y%m%d_%H%M")
+        return safe_name(n)
+
+    def _hpc_overrides(self):
+        if self.raw is None:
+            return {}
+        p = self.params(all_images=True)
+        d = dict(voltage_kV=float(p.voltage_V / 1e3), pixel_size_nm=float(self.w_pix.value),
+                 cs_mm=float(p.aberrations.get("c_3_0", 0.0) / 1e6), focal_spread_nm=float(p.focal_spread_nm),
+                 convergence_mrad=float(p.convergence_rad * 1e3))
+        df = [float(v) for v in p.defoci_nm]
+        if len(df) > 1 and all(abs((df[k + 1] - df[k]) - (df[1] - df[0])) < 1e-6 for k in range(len(df) - 1)):
+            d.update(defocus_start_nm=df[0], defocus_step_nm=df[1] - df[0])
+        return d
+
+    def _hpc_config(self):
+        """job.json of the current settings (no tokens)."""
+        from .hpc import make_config
+        from .reconstruct import METHODS
+        from .pipeline import ITERATIVE
+        ctx = getattr(self, "nomad_ctx", None) or {}
+        if not ctx.get("upload_id") or not ctx.get("files"):
+            raise ValueError("the focal series must be in NOMAD: load it from a NOMAD project in tab 1, or upload it "
+                             "there with 'also store them in the NOMAD project'")
+        method = self.w_method.value
+        if method not in METHODS or method not in ITERATIVE:
+            raise ValueError(f"{method}: choose an iterative method (e.g. FRWR) for the cluster")
+        t = self.target
+        if not t.signed_in:
+            raise ValueError("not signed in to the NOMAD of the results (tab 6)")
+        uid = t.upload_id or t.ensure_project(t.base or "inlineHolo results")
+        s = self.hpc.slurm()
+        s.update(time=self.w_hpc_time.value.strip() or "04:00:00")
+        name = self._hpc_name()
+        return make_config(name, method, int(self.w_iter.value),
+                           data={"api": self.source.url or ctx.get("url"), "upload_id": ctx["upload_id"],
+                                 "paths": list(ctx["files"])},
+                           results={"api": t.url, "upload_id": uid, "folder": t.folder},
+                           align=self.w_hpc_align.value, binning=int(self.w_hpc_bin.value),
+                           overrides=self._hpc_overrides(), out_name=t.file_name(".nxs") if t.w_naming.value or t.base
+                           else None, slurm=s)
+
+    def _hpc_tokens(self):
+        """Tokens for the cluster (app tokens valid for some days if this NOMAD makes them; else the login)."""
+        days = int(self.w_hpc_days.value)
+
+        def tok(url, token):
+            try:
+                r = NomadClient(url, token)._req("GET", "/auth/app_token", params={"expires_in": days * 86400})
+                return (r or {}).get("app_token") or token
+            except Exception:  # noqa: BLE001
+                return token
+        return tok(self.source.url, self.source.token), tok(self.target.url, self.target.token)
+
+    def _hpc_prepare(self):
+        from .hpc import command
+        cfg = self._hpc_config()
+        d = os.path.join(self.work_dir, "hpc", cfg["name"])
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "job.json")
+        import json as _json
+        with open(path, "w") as fh:
+            _json.dump(cfg, fh, indent=1)
+        self._hpc_job = dict(cfg=cfg, path=path)
+        dt, rt = self._hpc_tokens()
+        self.hpc.w_cmd.value = command(cfg, dt, rt, host=self.hpc.w_alias.value.strip() or "hpc")
+        self.hpc.remember_server()
+        self._status(self.w_hpc_status, f"job {cfg['name']} prepared: {cfg['method']}, {cfg['n_iter']} iterations, "
+                                        f"{len(cfg['data']['paths'])} file(s); result → {cfg['results']['folder'] or 'top level'}"
+                                        f" of project {cfg['results']['upload_id']}. Start it below.")
+        return cfg
+
+    def _hpc_prepare_safe(self):
+        try:
+            self._hpc_prepare()
+        except Exception as e:  # noqa: BLE001
+            self._status(self.w_hpc_status, str(e), ok=False)
+
+    def _hpc_submit(self, cluster, panel):
+        from .hpc import start_script
+        cfg = self._hpc_prepare()
+        dt, rt = self._hpc_tokens()
+        cluster.start(start_script(cfg, dt, rt), cfg["name"], panel.line)
+        self._status(panel.w_msg, f"submitted on {cluster.host}: the result appears in "
+                                  f"{cfg['results']['folder'] or 'the top level'} of the project of the results")
+
+    def _hpc_galaxy_inputs(self):
+        """For Galaxy: job.json (no tokens) and the files of the focal series in NOMAD."""
+        if self._hpc_job is None:
+            self._hpc_prepare()
+        cfg, path = self._hpc_job["cfg"], self._hpc_job["path"]
+        out = [{"name": "job.json", "path": path}]
+        out += [{"name": os.path.basename(p), "nomad": (self.source.client, cfg["data"]["upload_id"], p)}
+                for p in cfg["data"]["paths"]]
+        return out
+
+    def _hpc_galaxy_results(self, paths):
+        r = self.target.upload([(p, os.path.basename(p)) for p in paths])
+        self._status(self.hpc.w_gmsg, f"{len(paths)} result file(s) of Galaxy stored in NOMAD "
+                                      f"{r['upload_id']}/{r.get('folder', '')}")

@@ -30,7 +30,8 @@ _external = os.environ.get("INLINEHOLO_DASHBOARD_URL") or None
 
 inlineholo_dashboard = InlineHoloDashboardEntryPoint(
     name="Inline holography",
-    description="Exit-wave reconstruction from TEM focal series: Thon-ring fit, FRWR alignment, FRWR/TIE/... "
+    description="Manual (PDF): https://github.com/christophys/inlineHolo/blob/main/docs/inlineHolo_manual.pdf — "
+                "Exit-wave reconstruction from TEM focal series: Thon-ring fit, FRWR alignment, FRWR/TIE/... "
                 "reconstruction, DIH strain, NXem export to NOMAD.",
     id_url_safe="inlineholo",
     launch_modes=["embedded", "tab"],

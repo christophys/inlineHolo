@@ -89,6 +89,9 @@ def _bin(stack, b):
     return stack[:, :ny2, :nx2].reshape(n, ny2 // b, b, nx2 // b, b).mean((2, 4))
 
 
+MANUAL_URL = "https://github.com/christophys/inlineHolo/blob/main/docs/inlineHolo_manual.pdf"
+
+
 class App(DIHTabMixin, NomadMixin):
     def __init__(self, data_dir=None, server_mode=False, work_dir=None, streaming_upload=None, cookies=None):
         """data_dir: folder with example data (tab 1).  server_mode: the app is shared by several users on a
@@ -429,8 +432,8 @@ class App(DIHTabMixin, NomadMixin):
                           self.w_method, W.HBox([self.w_iter, self.w_init]), self.w_allframes,
                           W.HBox([self.w_reg, self.w_tv]),
                           self.w_bg, self.w_frwr3_box, W.HBox([self.w_run, self.w_half, self.w_unwrap]),
-                          W.HBox([self.w_rec_stop, self.w_prog, self.w_rec_status]), self.w_refs_box,
-                          self.w_rec_out])
+                          W.HBox([self.w_rec_stop, self.w_prog, self.w_rec_status]), self._build_hpc(),
+                          self.w_refs_box, self.w_rec_out])
         tab_dih = self._build_dih_tab()
 
         # ---------- export tab
@@ -476,7 +479,10 @@ class App(DIHTabMixin, NomadMixin):
         self.tabs = W.Tab(children=[tab_load, tab_par, tab_thon, tab_align, tab_rec, tab_exp, tab_dih],
                           titles=("1 Load", "2 Parameters", "3 Thon rings", "4 Align/Pre-reconstruct",
                                   "5 Reconstruct/Refine", "6 Export", "7 DIH strain"))
-        self.ui = W.VBox([W.HTML("<h3>Inline electron holography — focal-series reconstruction</h3>"), self.tabs])
+        self.ui = W.VBox([W.HTML("<h3>Inline electron holography — focal-series reconstruction "
+                                 f"<small style='font-weight:normal;font-size:13px'><a href='{MANUAL_URL}' "
+                                 "target='_blank' rel='noopener'>&#128214; User manual (PDF)</a></small></h3>"),
+                          self.tabs])
         self._update_lambda()
 
     def display(self):
