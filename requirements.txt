@@ -19,4 +19,4 @@ torch  # optional, MCNN and GPU back end
 # NXem validation (optional)
 pynxtools>=0.16
 pynxtools-em>=0.4
-emingest @ git+https://github.com/christophys/EMingest.git@dd7a88924726fd6379f0eff613ce7ae889d74f5d
+emingest @ git+https://github.com/christophys/EMingest.git@26eacce832abdb7c109345344a06d03abd2c3d82
